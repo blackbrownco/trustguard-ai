@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { mockQuestions } from '@/data/mockData';
+import { calculateRiskScore, RiskScoreResult } from '@/lib/riskScoring';
+import { RiskScoreResults } from '@/components/RiskScoreResults';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
@@ -12,12 +14,13 @@ import {
   FileText,
   ChevronRight,
   ChevronLeft,
-  CheckCircle2,
   Shield,
   Lock,
   AlertCircle,
   FileCheck,
   Server,
+  CheckCircle2,
+  Loader2,
 } from 'lucide-react';
 
 const categoryIcons: Record<string, React.ElementType> = {
@@ -32,7 +35,8 @@ const categoryIcons: Record<string, React.ElementType> = {
 export function QuestionnairePage() {
   const [currentStep, setCurrentStep] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string | string[] | boolean>>({});
-  const [isSubmitted, setIsSubmitted] = useState(false);
+  const [isCalculating, setIsCalculating] = useState(false);
+  const [scoreResult, setScoreResult] = useState<RiskScoreResult | null>(null);
 
   const categories = [...new Set(mockQuestions.map(q => q.category))];
   const currentCategory = categories[currentStep];
@@ -45,11 +49,22 @@ export function QuestionnairePage() {
     setAnswers(prev => ({ ...prev, [questionId]: answer }));
   };
 
+  const handleSubmit = async () => {
+    setIsCalculating(true);
+    
+    // Simulate processing time for better UX
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    
+    const result = calculateRiskScore(mockQuestions, answers);
+    setScoreResult(result);
+    setIsCalculating(false);
+  };
+
   const handleNext = () => {
     if (currentStep < categories.length - 1) {
       setCurrentStep(prev => prev + 1);
     } else {
-      setIsSubmitted(true);
+      handleSubmit();
     }
   };
 
@@ -59,32 +74,60 @@ export function QuestionnairePage() {
     }
   };
 
-  if (isSubmitted) {
+  const handleReset = () => {
+    setScoreResult(null);
+    setCurrentStep(0);
+    setAnswers({});
+  };
+
+  // Show calculating state
+  if (isCalculating) {
     return (
       <div className="p-8 flex items-center justify-center min-h-screen">
         <motion.div
           initial={{ opacity: 0, scale: 0.9 }}
           animate={{ opacity: 1, scale: 1 }}
-          className="text-center max-w-md"
+          className="text-center"
         >
-          <div className="w-20 h-20 rounded-full bg-success/10 flex items-center justify-center mx-auto mb-6">
-            <CheckCircle2 className="w-10 h-10 text-success" />
+          <div className="w-20 h-20 rounded-full bg-accent/10 flex items-center justify-center mx-auto mb-6">
+            <Loader2 className="w-10 h-10 text-accent animate-spin" />
           </div>
-          <h1 className="text-3xl font-bold mb-4">Assessment Submitted!</h1>
-          <p className="text-muted-foreground mb-8">
-            Thank you for completing the security assessment. Your responses have been submitted for review.
+          <h1 className="text-2xl font-bold mb-2">Calculating Risk Score</h1>
+          <p className="text-muted-foreground">
+            Analyzing responses and generating insights...
           </p>
-          <Button
-            onClick={() => {
-              setIsSubmitted(false);
-              setCurrentStep(0);
-              setAnswers({});
-            }}
-            className="bg-gradient-primary hover:opacity-90"
-          >
-            Start New Assessment
-          </Button>
         </motion.div>
+      </div>
+    );
+  }
+
+  // Show results
+  if (scoreResult) {
+    return (
+      <div className="p-8">
+        <motion.div
+          initial={{ opacity: 0, y: -20 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="mb-6"
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-lg bg-accent/10 flex items-center justify-center">
+              <FileText className="w-5 h-5 text-accent" />
+            </div>
+            <div>
+              <h1 className="text-3xl font-bold tracking-tight">Assessment Results</h1>
+              <p className="text-muted-foreground">
+                Risk score calculated based on your questionnaire responses
+              </p>
+            </div>
+          </div>
+        </motion.div>
+        
+        <RiskScoreResults
+          result={scoreResult}
+          vendorName="Third Party Assessment"
+          onReset={handleReset}
+        />
       </div>
     );
   }
@@ -125,21 +168,27 @@ export function QuestionnairePage() {
             </div>
             <Progress value={progress} className="h-2" />
             <div className="flex gap-2 mt-4 overflow-x-auto pb-2">
-              {categories.map((cat, index) => (
-                <button
-                  key={cat}
-                  onClick={() => setCurrentStep(index)}
-                  className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${
-                    index === currentStep
-                      ? 'bg-primary text-primary-foreground'
-                      : index < currentStep
-                      ? 'bg-success/10 text-success'
-                      : 'bg-muted text-muted-foreground'
-                  }`}
-                >
-                  {cat}
-                </button>
-              ))}
+              {categories.map((cat, index) => {
+                const categoryAnswered = mockQuestions
+                  .filter(q => q.category === cat)
+                  .some(q => answers[q.id] !== undefined);
+                
+                return (
+                  <button
+                    key={cat}
+                    onClick={() => setCurrentStep(index)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${
+                      index === currentStep
+                        ? 'bg-primary text-primary-foreground'
+                        : categoryAnswered
+                        ? 'bg-success/10 text-success'
+                        : 'bg-muted text-muted-foreground'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                );
+              })}
             </div>
           </CardContent>
         </Card>
@@ -183,13 +232,18 @@ export function QuestionnairePage() {
                     </span>
                     <div className="flex-1">
                       <p className="font-medium mb-1">{question.question}</p>
-                      <span className={`text-xs px-2 py-0.5 rounded-full ${
-                        question.riskImpact === 'high' ? 'bg-destructive/10 text-destructive' :
-                        question.riskImpact === 'medium' ? 'bg-warning/10 text-warning' :
-                        'bg-success/10 text-success'
-                      }`}>
-                        {question.riskImpact} impact
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className={`text-xs px-2 py-0.5 rounded-full ${
+                          question.riskImpact === 'high' ? 'bg-destructive/10 text-destructive' :
+                          question.riskImpact === 'medium' ? 'bg-warning/10 text-warning' :
+                          'bg-success/10 text-success'
+                        }`}>
+                          {question.riskImpact} impact
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          Weight: {question.weight}
+                        </span>
+                      </div>
                     </div>
                   </div>
 
@@ -201,7 +255,7 @@ export function QuestionnairePage() {
                           checked={answers[question.id] as boolean || false}
                           onCheckedChange={(checked) => handleAnswer(question.id, checked)}
                         />
-                        <Label htmlFor={question.id}>
+                        <Label htmlFor={question.id} className="cursor-pointer">
                           {answers[question.id] ? 'Yes' : 'No'}
                         </Label>
                       </div>
@@ -274,11 +328,14 @@ export function QuestionnairePage() {
           <ChevronLeft className="w-4 h-4" />
           Previous
         </Button>
+        <div className="text-sm text-muted-foreground">
+          {Object.keys(answers).length} of {mockQuestions.length} questions answered
+        </div>
         <Button
           onClick={handleNext}
           className="gap-2 bg-gradient-primary hover:opacity-90"
         >
-          {currentStep === categories.length - 1 ? 'Submit Assessment' : 'Next Section'}
+          {currentStep === categories.length - 1 ? 'Calculate Risk Score' : 'Next Section'}
           <ChevronRight className="w-4 h-4" />
         </Button>
       </motion.div>

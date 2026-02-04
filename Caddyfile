@@ -1,0 +1,94 @@
+# Caddyfile for TrustGuard AI
+# Automatic HTTPS with Let's Encrypt (when domain is configured)
+
+{
+    # Global options
+    admin off
+    auto_https off
+    # For production with domain: remove auto_https off and set your domain below
+}
+
+# HTTP configuration (for local development)
+:80 {
+    # Enable compression
+    encode gzip
+
+    # Security headers
+    header {
+        X-Frame-Options "SAMEORIGIN"
+        X-Content-Type-Options "nosniff"
+        X-XSS-Protection "1; mode=block"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    # Health check endpoint
+    handle /health {
+        respond "OK" 200
+    }
+
+    # API proxy to backend with health check
+    handle /api/* {
+        reverse_proxy backend:3001 {
+            # Health check configuration
+            health_uri /api/v1/health
+            health_interval 30s
+            health_timeout 10s
+            health_status 2xx
+
+            # Fail over configuration
+            lb_policy least_conn
+            lb_try_duration 5s
+            
+            # Headers
+            header_up Host {host}
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
+    # Serve frontend static files
+    handle {
+        root * /usr/share/caddy
+        file_server
+        try_files {path} /index.html
+    }
+
+    # Access logs
+    log {
+        output stdout
+        format console
+    }
+}
+
+# Production HTTPS configuration (uncomment and modify for production)
+# yourdomain.com {
+#     encode gzip
+#     
+#     header {
+#         X-Frame-Options "SAMEORIGIN"
+#         X-Content-Type-Options "nosniff"
+#         X-XSS-Protection "1; mode=block"
+#         Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+#         -Server
+#     }
+#
+#     handle /api/* {
+#         reverse_proxy backend:3001 {
+#             health_uri /api/v1/health
+#             health_interval 30s
+#             health_timeout 10s
+#         }
+#     }
+#
+#     handle {
+#         root * /usr/share/caddy
+#         file_server
+#         try_files {path} /index.html
+#     }
+#
+#     log {
+#         output file /var/log/caddy/access.log
+#     }
+# }

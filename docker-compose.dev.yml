@@ -1,0 +1,46 @@
+# Development mode configuration
+# Usage: docker-compose -f docker-compose.yml -f docker-compose.dev.yml up
+
+version: '3.8'
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.dev
+    environment:
+      - NODE_ENV=development
+      - LOG_LEVEL=debug
+    volumes:
+      # Mount source code for hot reload
+      - ./backend/src:/app/src:ro
+      - ./backend/package.json:/app/package.json:ro
+    ports:
+      # Expose backend port directly for debugging
+      - "3001:3001"
+    command: npm run dev
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    volumes:
+      # Mount source code for hot reload
+      - ./src:/app/src:ro
+      - ./public:/app/public:ro
+      - ./package.json:/app/package.json:ro
+      - ./vite.config.ts:/app/vite.config.ts:ro
+    environment:
+      - NODE_ENV=development
+      - VITE_API_URL=http://localhost:3001
+    ports:
+      # Expose Vite dev server
+      - "5173:5173"
+    command: npm run dev -- --host 0.0.0.0
+
+  # Disable health monitor and backup in development
+  health-monitor:
+    command: "echo 'Health monitor disabled in development mode' && sleep infinity"
+  
+  backup:
+    command: "echo 'Backup disabled in development mode' && sleep infinity"

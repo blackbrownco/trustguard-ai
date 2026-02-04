@@ -1,0 +1,59 @@
+# Test mode configuration
+# Usage: docker-compose -f docker-compose.yml -f docker-compose.test.yml up
+
+version: '3.8'
+
+services:
+  backend:
+    environment:
+      - NODE_ENV=test
+      - DB_DIALECT=sqlite
+      - DB_STORAGE=:memory:
+      - LOG_LEVEL=error
+    command: npm run test
+
+  frontend:
+    environment:
+      - NODE_ENV=test
+    command: npm run test
+
+  # Run backend tests
+  backend-test:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: trustguard-backend-test
+    environment:
+      - NODE_ENV=test
+      - DB_DIALECT=sqlite
+      - DB_STORAGE=:memory:
+      - JWT_SECRET=test_secret_key
+    command: npm run test
+    networks:
+      - trustguard-network
+    profiles:
+      - test
+
+  # Run frontend tests
+  frontend-test:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: builder
+    container_name: trustguard-frontend-test
+    environment:
+      - NODE_ENV=test
+    command: npm run test
+    networks:
+      - trustguard-network
+    profiles:
+      - test
+
+  # Disable health monitor and backup in test mode
+  health-monitor:
+    profiles:
+      - disabled
+  
+  backup:
+    profiles:
+      - disabled

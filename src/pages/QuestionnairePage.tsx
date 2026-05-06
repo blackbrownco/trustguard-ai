@@ -1,8 +1,7 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { mockQuestions } from '@/data/mockData';
-import { calculateRiskScore, RiskScoreResult } from '@/lib/riskScoring';
-import { RiskScoreResults } from '@/components/RiskScoreResults';
+import { supabase } from '@/integrations/supabase/client';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
@@ -10,199 +9,171 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
 import { Switch } from '@/components/ui/switch';
+import { RiskScoreResults } from '@/components/RiskScoreResults';
+import { RiskScoreResult } from '@/lib/riskScoring';
 import {
-  FileText,
-  ChevronRight,
-  ChevronLeft,
-  Shield,
-  Lock,
-  AlertCircle,
-  FileCheck,
-  Server,
-  CheckCircle2,
-  Loader2,
+  FileText, ChevronRight, ChevronLeft, Shield, Lock, AlertCircle, FileCheck, Server,
+  CheckCircle2, Loader2,
 } from 'lucide-react';
+import { toast } from 'sonner';
 
 const categoryIcons: Record<string, React.ElementType> = {
-  'Data Protection': Lock,
-  'Access Control': Shield,
-  'Incident Response': AlertCircle,
-  'Compliance': FileCheck,
-  'Security Operations': Server,
-  'Business Continuity': CheckCircle2,
+  'Data Protection': Lock, 'Access Control': Shield, 'Incident Response': AlertCircle,
+  'Compliance': FileCheck, 'Security Operations': Server, 'Business Continuity': CheckCircle2,
+};
+
+type Question = {
+  id: string; category: string; question: string; type: string;
+  options: string[] | null; weight: number; risk_impact: string; display_order: number;
 };
 
 export function QuestionnairePage() {
+  const { assessmentId } = useParams();
+  const navigate = useNavigate();
+  const [questions, setQuestions] = useState<Question[]>([]);
+  const [answers, setAnswers] = useState<Record<string, any>>({});
   const [currentStep, setCurrentStep] = useState(0);
-  const [answers, setAnswers] = useState<Record<string, string | string[] | boolean>>({});
-  const [isCalculating, setIsCalculating] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
   const [scoreResult, setScoreResult] = useState<RiskScoreResult | null>(null);
+  const [aiSummary, setAiSummary] = useState<string | null>(null);
+  const [readonly, setReadonly] = useState(false);
 
-  const categories = [...new Set(mockQuestions.map(q => q.category))];
+  useEffect(() => {
+    if (!assessmentId) return;
+    (async () => {
+      const [{ data: qs }, { data: assessment }, { data: responses }] = await Promise.all([
+        supabase.from('questions').select('*').order('display_order'),
+        supabase.from('assessments').select('*').eq('id', assessmentId).maybeSingle(),
+        supabase.from('assessment_responses').select('question_id, answer').eq('assessment_id', assessmentId),
+      ]);
+      setQuestions((qs || []) as Question[]);
+      const map: Record<string, any> = {};
+      for (const r of responses || []) map[r.question_id] = r.answer;
+      setAnswers(map);
+      if (assessment && (assessment.status === 'submitted' || assessment.status === 'reviewed')) {
+        setReadonly(true);
+        setScoreResult(buildResultFromAssessment(assessment));
+        setAiSummary(assessment.ai_summary);
+      }
+      setLoading(false);
+    })();
+  }, [assessmentId]);
+
+  const buildResultFromAssessment = (a: any): RiskScoreResult => ({
+    overallScore: a.overall_score ?? 0,
+    riskScore: a.risk_score ?? 0,
+    riskLevel: (a.risk_level || 'medium') as any,
+    categoryScores: (a.category_scores || []).map((c: any) => ({
+      category: c.category, score: c.score, weight: 1, questionsAnswered: 0, totalQuestions: 0, riskContribution: 100 - c.score,
+    })),
+    questionScores: [],
+    recommendations: a.recommendations || [],
+    strengths: a.strengths || [],
+    weaknesses: a.weaknesses || [],
+  });
+
+  const categories = [...new Set(questions.map(q => q.category))];
   const currentCategory = categories[currentStep];
-  const categoryQuestions = mockQuestions.filter(q => q.category === currentCategory);
-
-  const progress = ((currentStep + 1) / categories.length) * 100;
+  const categoryQuestions = questions.filter(q => q.category === currentCategory);
+  const progress = categories.length ? ((currentStep + 1) / categories.length) * 100 : 0;
   const CategoryIcon = categoryIcons[currentCategory] || FileText;
 
-  const handleAnswer = (questionId: string, answer: string | string[] | boolean) => {
-    setAnswers(prev => ({ ...prev, [questionId]: answer }));
+  const handleAnswer = async (qId: string, answer: any) => {
+    setAnswers(prev => ({ ...prev, [qId]: answer }));
+    // Autosave
+    await supabase.from('assessment_responses').upsert(
+      { assessment_id: assessmentId, question_id: qId, answer, updated_at: new Date().toISOString() },
+      { onConflict: 'assessment_id,question_id' }
+    );
   };
 
   const handleSubmit = async () => {
-    setIsCalculating(true);
-    
-    // Simulate processing time for better UX
-    await new Promise(resolve => setTimeout(resolve, 1500));
-    
-    const result = calculateRiskScore(mockQuestions, answers);
-    setScoreResult(result);
-    setIsCalculating(false);
+    setSubmitting(true);
+    const { data, error } = await supabase.functions.invoke('submit-assessment', {
+      body: { assessmentId },
+    });
+    setSubmitting(false);
+    if (error) return toast.error(error.message || 'Submission failed');
+    toast.success('Assessment submitted');
+    setAiSummary(data.aiSummary);
+    setScoreResult({
+      overallScore: data.overall, riskScore: data.risk, riskLevel: data.level,
+      categoryScores: (data.categoryScores || []).map((c: any) => ({
+        category: c.category, score: c.score, weight: 1, questionsAnswered: 0, totalQuestions: 0, riskContribution: 100 - c.score,
+      })),
+      questionScores: [],
+      recommendations: data.recommendations || [],
+      strengths: data.strengths || [],
+      weaknesses: data.weaknesses || [],
+    });
   };
 
-  const handleNext = () => {
-    if (currentStep < categories.length - 1) {
-      setCurrentStep(prev => prev + 1);
-    } else {
-      handleSubmit();
-    }
-  };
+  if (loading) {
+    return <div className="p-8 flex justify-center"><Loader2 className="w-8 h-8 animate-spin text-muted-foreground" /></div>;
+  }
 
-  const handlePrevious = () => {
-    if (currentStep > 0) {
-      setCurrentStep(prev => prev - 1);
-    }
-  };
-
-  const handleReset = () => {
-    setScoreResult(null);
-    setCurrentStep(0);
-    setAnswers({});
-  };
-
-  // Show calculating state
-  if (isCalculating) {
+  if (submitting) {
     return (
       <div className="p-8 flex items-center justify-center min-h-screen">
-        <motion.div
-          initial={{ opacity: 0, scale: 0.9 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className="text-center"
-        >
-          <div className="w-20 h-20 rounded-full bg-accent/10 flex items-center justify-center mx-auto mb-6">
-            <Loader2 className="w-10 h-10 text-accent animate-spin" />
-          </div>
+        <div className="text-center">
+          <Loader2 className="w-10 h-10 text-accent animate-spin mx-auto mb-4" />
           <h1 className="text-2xl font-bold mb-2">Calculating Risk Score</h1>
-          <p className="text-muted-foreground">
-            Analyzing responses and generating insights...
-          </p>
-        </motion.div>
+          <p className="text-muted-foreground">Running scoring + AI analysis...</p>
+        </div>
       </div>
     );
   }
 
-  // Show results
   if (scoreResult) {
     return (
       <div className="p-8">
-        <motion.div
-          initial={{ opacity: 0, y: -20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="mb-6"
-        >
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-accent/10 flex items-center justify-center">
-              <FileText className="w-5 h-5 text-accent" />
-            </div>
-            <div>
-              <h1 className="text-3xl font-bold tracking-tight">Assessment Results</h1>
-              <p className="text-muted-foreground">
-                Risk score calculated based on your questionnaire responses
-              </p>
-            </div>
+        <div className="mb-6 flex items-center gap-3">
+          <div className="w-10 h-10 rounded-lg bg-accent/10 flex items-center justify-center">
+            <FileText className="w-5 h-5 text-accent" />
           </div>
-        </motion.div>
-        
-        <RiskScoreResults
-          result={scoreResult}
-          vendorName="Third Party Assessment"
-          onReset={handleReset}
-        />
+          <div>
+            <h1 className="text-3xl font-bold tracking-tight">Assessment Results</h1>
+            <p className="text-muted-foreground">Risk score and AI analysis</p>
+          </div>
+        </div>
+        {aiSummary && (
+          <Card className="mb-6 max-w-4xl mx-auto bg-accent/5 border-accent/20">
+            <CardHeader><CardTitle className="text-base">AI Executive Summary</CardTitle></CardHeader>
+            <CardContent><p className="text-sm whitespace-pre-wrap">{aiSummary}</p></CardContent>
+          </Card>
+        )}
+        <RiskScoreResults result={scoreResult} vendorName="Vendor Assessment" />
       </div>
     );
   }
 
   return (
     <div className="p-8 max-w-4xl mx-auto space-y-6">
-      {/* Header */}
-      <motion.div
-        initial={{ opacity: 0, y: -20 }}
-        animate={{ opacity: 1, y: 0 }}
-      >
+      <motion.div initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }}>
         <div className="flex items-center gap-3 mb-2">
           <div className="w-10 h-10 rounded-lg bg-accent/10 flex items-center justify-center">
             <FileText className="w-5 h-5 text-accent" />
           </div>
           <div>
             <h1 className="text-3xl font-bold tracking-tight">Security Questionnaire</h1>
-            <p className="text-muted-foreground">
-              Complete the assessment to evaluate cyber risk posture
-            </p>
+            <p className="text-muted-foreground">Complete the assessment to evaluate cyber risk posture</p>
           </div>
         </div>
       </motion.div>
 
-      {/* Progress */}
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.1 }}
-      >
-        <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-sm font-medium">Progress</span>
-              <span className="text-sm text-muted-foreground">
-                Section {currentStep + 1} of {categories.length}
-              </span>
-            </div>
-            <Progress value={progress} className="h-2" />
-            <div className="flex gap-2 mt-4 overflow-x-auto pb-2">
-              {categories.map((cat, index) => {
-                const categoryAnswered = mockQuestions
-                  .filter(q => q.category === cat)
-                  .some(q => answers[q.id] !== undefined);
-                
-                return (
-                  <button
-                    key={cat}
-                    onClick={() => setCurrentStep(index)}
-                    className={`px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${
-                      index === currentStep
-                        ? 'bg-primary text-primary-foreground'
-                        : categoryAnswered
-                        ? 'bg-success/10 text-success'
-                        : 'bg-muted text-muted-foreground'
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                );
-              })}
-            </div>
-          </CardContent>
-        </Card>
-      </motion.div>
+      <Card>
+        <CardContent className="pt-6">
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-sm font-medium">Progress</span>
+            <span className="text-sm text-muted-foreground">Section {currentStep + 1} of {categories.length}</span>
+          </div>
+          <Progress value={progress} className="h-2" />
+        </CardContent>
+      </Card>
 
-      {/* Questions */}
       <AnimatePresence mode="wait">
-        <motion.div
-          key={currentCategory}
-          initial={{ opacity: 0, x: 20 }}
-          animate={{ opacity: 1, x: 0 }}
-          exit={{ opacity: 0, x: -20 }}
-          transition={{ duration: 0.3 }}
-        >
+        <motion.div key={currentCategory} initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }}>
           <Card>
             <CardHeader>
               <div className="flex items-center gap-3">
@@ -211,134 +182,79 @@ export function QuestionnairePage() {
                 </div>
                 <div>
                   <CardTitle>{currentCategory}</CardTitle>
-                  <CardDescription>
-                    {categoryQuestions.length} questions in this section
-                  </CardDescription>
+                  <CardDescription>{categoryQuestions.length} questions</CardDescription>
                 </div>
               </div>
             </CardHeader>
             <CardContent className="space-y-8">
               {categoryQuestions.map((question, index) => (
-                <motion.div
-                  key={question.id}
-                  initial={{ opacity: 0, y: 20 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: index * 0.1 }}
-                  className="space-y-4"
-                >
+                <div key={question.id} className="space-y-4">
                   <div className="flex items-start gap-3">
-                    <span className="flex items-center justify-center w-6 h-6 rounded-full bg-muted text-sm font-medium">
-                      {index + 1}
-                    </span>
+                    <span className="flex items-center justify-center w-6 h-6 rounded-full bg-muted text-sm font-medium">{index + 1}</span>
                     <div className="flex-1">
                       <p className="font-medium mb-1">{question.question}</p>
-                      <div className="flex items-center gap-2">
-                        <span className={`text-xs px-2 py-0.5 rounded-full ${
-                          question.riskImpact === 'high' ? 'bg-destructive/10 text-destructive' :
-                          question.riskImpact === 'medium' ? 'bg-warning/10 text-warning' :
-                          'bg-success/10 text-success'
-                        }`}>
-                          {question.riskImpact} impact
-                        </span>
-                        <span className="text-xs text-muted-foreground">
-                          Weight: {question.weight}
-                        </span>
-                      </div>
+                      <span className={`text-xs px-2 py-0.5 rounded-full ${
+                        question.risk_impact === 'high' ? 'bg-destructive/10 text-destructive' :
+                        question.risk_impact === 'medium' ? 'bg-warning/10 text-warning' :
+                        'bg-success/10 text-success'
+                      }`}>{question.risk_impact} impact</span>
                     </div>
                   </div>
-
                   <div className="ml-9">
                     {question.type === 'boolean' && (
                       <div className="flex items-center gap-3">
-                        <Switch
-                          id={question.id}
-                          checked={answers[question.id] as boolean || false}
-                          onCheckedChange={(checked) => handleAnswer(question.id, checked)}
-                        />
-                        <Label htmlFor={question.id} className="cursor-pointer">
-                          {answers[question.id] ? 'Yes' : 'No'}
-                        </Label>
+                        <Switch checked={!!answers[question.id]} onCheckedChange={(c) => handleAnswer(question.id, c)} disabled={readonly} />
+                        <Label>{answers[question.id] ? 'Yes' : 'No'}</Label>
                       </div>
                     )}
-
                     {question.type === 'single-choice' && question.options && (
-                      <RadioGroup
-                        value={answers[question.id] as string || ''}
-                        onValueChange={(value) => handleAnswer(question.id, value)}
-                        className="space-y-2"
-                      >
+                      <RadioGroup value={answers[question.id] || ''} onValueChange={(v) => handleAnswer(question.id, v)} disabled={readonly}>
                         {question.options.map((option) => (
                           <div key={option} className="flex items-center space-x-3">
                             <RadioGroupItem value={option} id={`${question.id}-${option}`} />
-                            <Label htmlFor={`${question.id}-${option}`} className="font-normal cursor-pointer">
-                              {option}
-                            </Label>
+                            <Label htmlFor={`${question.id}-${option}`} className="font-normal cursor-pointer">{option}</Label>
                           </div>
                         ))}
                       </RadioGroup>
                     )}
-
                     {question.type === 'multiple-choice' && question.options && (
                       <div className="space-y-2">
                         {question.options.map((option) => {
-                          const currentAnswers = (answers[question.id] as string[]) || [];
-                          const isChecked = currentAnswers.includes(option);
+                          const cur = (answers[question.id] as string[]) || [];
+                          const checked = cur.includes(option);
                           return (
                             <div key={option} className="flex items-center space-x-3">
-                              <Checkbox
-                                id={`${question.id}-${option}`}
-                                checked={isChecked}
-                                onCheckedChange={(checked) => {
-                                  if (checked) {
-                                    handleAnswer(question.id, [...currentAnswers, option]);
-                                  } else {
-                                    handleAnswer(question.id, currentAnswers.filter(a => a !== option));
-                                  }
-                                }}
-                              />
-                              <Label htmlFor={`${question.id}-${option}`} className="font-normal cursor-pointer">
-                                {option}
-                              </Label>
+                              <Checkbox checked={checked} disabled={readonly}
+                                onCheckedChange={(c) => handleAnswer(question.id, c ? [...cur, option] : cur.filter(x => x !== option))} />
+                              <Label className="font-normal cursor-pointer">{option}</Label>
                             </div>
                           );
                         })}
                       </div>
                     )}
                   </div>
-                </motion.div>
+                </div>
               ))}
             </CardContent>
           </Card>
         </motion.div>
       </AnimatePresence>
 
-      {/* Navigation */}
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ delay: 0.3 }}
-        className="flex items-center justify-between pt-4"
-      >
-        <Button
-          variant="outline"
-          onClick={handlePrevious}
-          disabled={currentStep === 0}
-          className="gap-2"
-        >
-          <ChevronLeft className="w-4 h-4" />
-          Previous
+      <div className="flex items-center justify-between">
+        <Button variant="outline" onClick={() => setCurrentStep(s => Math.max(0, s - 1))} disabled={currentStep === 0} className="gap-2">
+          <ChevronLeft className="w-4 h-4" /> Previous
         </Button>
-        <div className="text-sm text-muted-foreground">
-          {Object.keys(answers).length} of {mockQuestions.length} questions answered
-        </div>
-        <Button
-          onClick={handleNext}
-          className="gap-2 bg-gradient-primary hover:opacity-90"
-        >
-          {currentStep === categories.length - 1 ? 'Calculate Risk Score' : 'Next Section'}
-          <ChevronRight className="w-4 h-4" />
-        </Button>
-      </motion.div>
+        <div className="text-sm text-muted-foreground">{Object.keys(answers).length} of {questions.length} answered</div>
+        {currentStep < categories.length - 1 ? (
+          <Button onClick={() => setCurrentStep(s => s + 1)} className="gap-2 bg-gradient-primary hover:opacity-90">
+            Next Section <ChevronRight className="w-4 h-4" />
+          </Button>
+        ) : (
+          <Button onClick={handleSubmit} className="gap-2 bg-gradient-primary hover:opacity-90" disabled={readonly}>
+            Submit Assessment <ChevronRight className="w-4 h-4" />
+          </Button>
+        )}
+      </div>
     </div>
   );
 }

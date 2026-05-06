@@ -1,31 +1,28 @@
 import { useState } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { cn } from '@/lib/utils';
+import { useAuth } from '@/contexts/AuthContext';
 import {
-  LayoutDashboard,
-  Building2,
-  ClipboardList,
-  FileText,
-  Bot,
-  Settings,
-  Shield,
-  ChevronLeft,
-  ChevronRight,
+  LayoutDashboard, Building2, ClipboardList, Bot, Settings, Shield,
+  ChevronLeft, ChevronRight, LogOut,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-
-const navigation = [
-  { name: 'Dashboard', href: '/', icon: LayoutDashboard },
-  { name: 'Vendors', href: '/vendors', icon: Building2 },
-  { name: 'Assessments', href: '/assessments', icon: ClipboardList },
-  { name: 'Questionnaire', href: '/questionnaire', icon: FileText },
-  { name: 'AI Assistant', href: '/ai-assistant', icon: Bot },
-  { name: 'Settings', href: '/settings', icon: Settings },
-];
 
 export function AppSidebar() {
   const [collapsed, setCollapsed] = useState(false);
   const location = useLocation();
+  const navigate = useNavigate();
+  const { user, isTPRM, isAdmin, signOut } = useAuth();
+
+  const navigation = [
+    { name: 'Dashboard', href: '/', icon: LayoutDashboard, show: true },
+    { name: 'Vendors', href: '/vendors', icon: Building2, show: isTPRM },
+    { name: 'Assessments', href: '/assessments', icon: ClipboardList, show: isTPRM },
+    { name: 'AI Assistant', href: '/ai-assistant', icon: Bot, show: isTPRM },
+    { name: 'Settings', href: '/settings', icon: Settings, show: true },
+  ].filter(n => n.show);
+
+  const initials = (user?.email || '??').slice(0, 2).toUpperCase();
 
   return (
     <motion.aside
@@ -34,19 +31,13 @@ export function AppSidebar() {
       transition={{ duration: 0.3, ease: 'easeInOut' }}
       className="relative flex flex-col bg-sidebar border-r border-sidebar-border h-screen"
     >
-      {/* Logo */}
       <div className="flex items-center gap-3 p-6 border-b border-sidebar-border">
         <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-sidebar-primary">
           <Shield className="w-5 h-5 text-sidebar-primary-foreground" />
         </div>
         <AnimatePresence>
           {!collapsed && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="flex flex-col"
-            >
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex flex-col">
               <span className="text-lg font-bold text-sidebar-foreground">RiskGuard</span>
               <span className="text-xs text-sidebar-foreground/60">TPRM Platform</span>
             </motion.div>
@@ -54,7 +45,6 @@ export function AppSidebar() {
         </AnimatePresence>
       </div>
 
-      {/* Navigation */}
       <nav className="flex-1 p-4 space-y-1 overflow-y-auto">
         {navigation.map((item) => {
           const isActive = location.pathname === item.href;
@@ -72,12 +62,7 @@ export function AppSidebar() {
               <item.icon className="w-5 h-5 flex-shrink-0" />
               <AnimatePresence>
                 {!collapsed && (
-                  <motion.span
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    className="font-medium"
-                  >
+                  <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="font-medium">
                     {item.name}
                   </motion.span>
                 )}
@@ -87,38 +72,34 @@ export function AppSidebar() {
         })}
       </nav>
 
-      {/* Collapse Button */}
       <button
         onClick={() => setCollapsed(!collapsed)}
         className="absolute -right-3 top-20 flex items-center justify-center w-6 h-6 rounded-full bg-sidebar-primary text-sidebar-primary-foreground shadow-md hover:scale-110 transition-transform"
       >
-        {collapsed ? (
-          <ChevronRight className="w-4 h-4" />
-        ) : (
-          <ChevronLeft className="w-4 h-4" />
-        )}
+        {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
       </button>
 
-      {/* User Section */}
-      <div className="p-4 border-t border-sidebar-border">
+      <div className="p-4 border-t border-sidebar-border space-y-2">
         <div className="flex items-center gap-3 px-4 py-3 rounded-lg bg-sidebar-accent">
           <div className="w-8 h-8 rounded-full bg-sidebar-primary flex items-center justify-center text-sidebar-primary-foreground text-sm font-medium">
-            JD
+            {initials}
           </div>
           <AnimatePresence>
             {!collapsed && (
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                className="flex flex-col"
-              >
-                <span className="text-sm font-medium text-sidebar-foreground">John Doe</span>
-                <span className="text-xs text-sidebar-foreground/60">Risk Analyst</span>
+              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex flex-col min-w-0">
+                <span className="text-sm font-medium text-sidebar-foreground truncate">{user?.email}</span>
+                <span className="text-xs text-sidebar-foreground/60">{isAdmin ? 'Admin' : isTPRM ? 'TPRM Analyst' : 'Vendor'}</span>
               </motion.div>
             )}
           </AnimatePresence>
         </div>
+        <button
+          onClick={async () => { await signOut(); navigate('/auth'); }}
+          className="w-full flex items-center gap-3 px-4 py-2 rounded-lg text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+        >
+          <LogOut className="w-4 h-4" />
+          {!collapsed && <span className="text-sm">Sign out</span>}
+        </button>
       </div>
     </motion.aside>
   );
